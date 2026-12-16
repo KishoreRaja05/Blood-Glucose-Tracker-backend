@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const env = require('./config/env');
 const authRoutes = require('./routes/auth.routes');
+const readingsRoutes = require('./routes/readings.routes');
 const errorHandler = require('./middleware/errorHandler');
 const { createHttpError } = require('./utils/errors');
 
@@ -20,6 +21,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/readings', readingsRoutes);
 
 app.use((_req, _res, next) => {
   next(createHttpError(404, 'Route not found.'));

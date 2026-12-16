@@ -1,7 +1,44 @@
 const { createHttpError } = require('./errors');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const MIN_PASSWORD_LENGTH = 6;
+const MIN_GLUCOSE_VALUE = 40;
+const MAX_GLUCOSE_VALUE = 600;
+const MAX_READINGS_PER_DAY = 4;
+
+const VALID_SLOTS = [
+  'Morning (fasting)',
+  'After breakfast',
+  'After lunch',
+  'After dinner',
+];
+
+/**
+ * Formats a Date object as local calendar YYYY-MM-DD.
+ */
+function getTodayDateString(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Checks whether a string is a real YYYY-MM-DD calendar date.
+ */
+function isValidDateString(value) {
+  if (typeof value !== 'string' || !DATE_REGEX.test(value)) {
+    return false;
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utc.getUTCFullYear() === year &&
+    utc.getUTCMonth() === month - 1 &&
+    utc.getUTCDate() === day
+  );
+}
 
 /**
  * Validates and normalizes user registration fields.
@@ -43,7 +80,71 @@ function validateLoginInput(payload = {}) {
   return { email, password };
 }
 
+/**
+ * Validates reading input fields (date, slot, value) against required rules.
+ */
+function validateReadingInput(payload = {}, options = {}) {
+  const today = options.today || getTodayDateString();
+  const date = typeof payload.date === 'string' ? payload.date.trim() : '';
+  const slot = typeof payload.slot === 'string' ? payload.slot.trim() : '';
+  const rawValue = payload.value;
+
+  if (!isValidDateString(date)) {
+    throw createHttpError(400, 'Please enter a valid date.');
+  }
+  if (date > today) {
+    throw createHttpError(400, 'Date cannot be in the future.');
+  }
+  if (!VALID_SLOTS.includes(slot)) {
+    throw createHttpError(400, 'Please select a valid time slot.');
+  }
+  if (
+    rawValue === undefined ||
+    rawValue === null ||
+    (typeof rawValue === 'string' && rawValue.trim() === '')
+  ) {
+    throw createHttpError(400, 'Please enter a glucose value.');
+  }
+
+  const parsedValue =
+    typeof rawValue === 'boolean' || typeof rawValue === 'object'
+      ? NaN
+      : Number(rawValue);
+
+  if (
+    !Number.isInteger(parsedValue) ||
+    parsedValue < MIN_GLUCOSE_VALUE ||
+    parsedValue > MAX_GLUCOSE_VALUE
+  ) {
+    throw createHttpError(
+      400,
+      `Value must be between ${MIN_GLUCOSE_VALUE} and ${MAX_GLUCOSE_VALUE} mg/dl.`
+    );
+  }
+
+  return { date, slot, value: parsedValue };
+}
+
+/**
+ * Validates positive integer route ids.
+ */
+function parsePositiveIntId(rawId, label = 'ID') {
+  const parsed = Number(rawId);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw createHttpError(400, `Invalid ${label}.`);
+  }
+  return parsed;
+}
+
 module.exports = {
+  VALID_SLOTS,
+  MAX_READINGS_PER_DAY,
+  MIN_GLUCOSE_VALUE,
+  MAX_GLUCOSE_VALUE,
+  getTodayDateString,
+  isValidDateString,
   validateRegisterInput,
   validateLoginInput,
+  validateReadingInput,
+  parsePositiveIntId,
 };
