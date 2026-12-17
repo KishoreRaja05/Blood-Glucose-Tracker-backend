@@ -74,10 +74,7 @@ async function assertSlotAndDailyLimit(
   }
 }
 
-/**
- * Lists readings belonging to the authenticated user with optional date filters.
- */
-async function listReadings(userId, filters = {}) {
+function buildReadingFilters(userId, filters = {}) {
   const conditions = ['user_id = $1'];
   const params = [userId];
 
@@ -105,15 +102,76 @@ async function listReadings(userId, filters = {}) {
     conditions.push(`reading_date <= $${params.length}`);
   }
 
+  return { whereSql: conditions.join(' AND '), params };
+}
+
+/**
+ * Lists readings belonging to the authenticated user with optional date filters.
+ */
+async function listReadings(userId, filters = {}) {
+  const { whereSql, params } = buildReadingFilters(userId, filters);
+
   const result = await db.query(
     `SELECT ${READING_COLUMNS}
      FROM readings
-     WHERE ${conditions.join(' AND ')}
+     WHERE ${whereSql}
      ORDER BY reading_date DESC, ${SLOT_ORDER_SQL} ASC`,
     params
   );
 
   return result.rows.map(formatReading);
+}
+
+/**
+ * Lists readings with page/limit pagination metadata (defaults: page=1, limit=20).
+ */
+async function listReadingsPaginated(userId, filters = {}) {
+  const rawPage = filters.page !== undefined ? Number(filters.page) : 1;
+  const rawLimit = filters.limit !== undefined ? Number(filters.limit) : 20;
+
+  if (
+    !Number.isInteger(rawPage) ||
+    rawPage < 1 ||
+    !Number.isInteger(rawLimit) ||
+    rawLimit < 1 ||
+    rawLimit > 200
+  ) {
+    throw createHttpError(400, 'Invalid pagination parameters.');
+  }
+
+  const { whereSql, params } = buildReadingFilters(userId, filters);
+  const offset = (rawPage - 1) * rawLimit;
+
+  const countResult = await db.query(
+    `SELECT COUNT(*)::int AS total
+     FROM readings
+     WHERE ${whereSql}`,
+    params
+  );
+  const total = Number(countResult.rows[0]?.total || 0);
+
+  const dataParams = [...params, rawLimit, offset];
+  const limitParamIdx = params.length + 1;
+  const offsetParamIdx = params.length + 2;
+
+  const result = await db.query(
+    `SELECT ${READING_COLUMNS}
+     FROM readings
+     WHERE ${whereSql}
+     ORDER BY reading_date DESC, ${SLOT_ORDER_SQL} ASC
+     LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}`,
+    dataParams
+  );
+
+  return {
+    readings: result.rows.map(formatReading),
+    pagination: {
+      page: rawPage,
+      limit: rawLimit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / rawLimit),
+    },
+  };
 }
 
 /**
@@ -203,6 +261,7 @@ async function deleteReading(userId, rawId) {
 
 module.exports = {
   listReadings,
+  listReadingsPaginated,
   createReading,
   updateReading,
   deleteReading,

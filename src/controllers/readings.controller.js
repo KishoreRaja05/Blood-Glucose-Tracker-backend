@@ -2,12 +2,14 @@ const readingsService = require('../services/readings.service');
 
 async function listReadings(req, res, next) {
   try {
-    const readings = await readingsService.listReadings(req.user.id, {
+    const result = await readingsService.listReadingsPaginated(req.user.id, {
       date: req.query.date,
       from: req.query.from,
       to: req.query.to,
+      page: req.query.page,
+      limit: req.query.limit,
     });
-    res.status(200).json({ readings });
+    res.status(200).json(result);
   } catch (err) {
     next(err);
   }

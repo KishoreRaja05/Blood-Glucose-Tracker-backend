@@ -32,7 +32,26 @@ jest.mock('../src/config/db', () => ({
       return { rowCount: rows.length, rows };
     }
 
-    // listReadings
+    // count for paginated listReadings
+    if (normalized.startsWith('SELECT COUNT(*)::int AS total FROM readings WHERE')) {
+      const userId = params[0];
+      let rows = mockState.readings.filter((r) => r.user_id === userId);
+      const eqMatch = normalized.match(/reading_date = \$(\d+)/);
+      const gteMatch = normalized.match(/reading_date >= \$(\d+)/);
+      const lteMatch = normalized.match(/reading_date <= \$(\d+)/);
+      if (eqMatch) {
+        rows = rows.filter((r) => r.reading_date === params[Number(eqMatch[1]) - 1]);
+      }
+      if (gteMatch) {
+        rows = rows.filter((r) => r.reading_date >= params[Number(gteMatch[1]) - 1]);
+      }
+      if (lteMatch) {
+        rows = rows.filter((r) => r.reading_date <= params[Number(lteMatch[1]) - 1]);
+      }
+      return { rowCount: 1, rows: [{ total: rows.length }] };
+    }
+
+    // listReadings (with optional LIMIT/OFFSET)
     if (normalized.includes('FROM readings WHERE') && normalized.includes('ORDER BY')) {
       const userId = params[0];
       let rows = mockState.readings.filter((r) => r.user_id === userId);
@@ -41,6 +60,7 @@ jest.mock('../src/config/db', () => ({
       const eqMatch = normalized.match(/reading_date = \$(\d+)/);
       const gteMatch = normalized.match(/reading_date >= \$(\d+)/);
       const lteMatch = normalized.match(/reading_date <= \$(\d+)/);
+      const limitMatch = normalized.match(/LIMIT \$(\d+) OFFSET \$(\d+)/);
 
       if (eqMatch) {
         const target = params[Number(eqMatch[1]) - 1];
@@ -63,6 +83,12 @@ jest.mock('../src/config/db', () => ({
           return (SLOT_ORDER[a.slot] || 5) - (SLOT_ORDER[b.slot] || 5);
         })
         .map((r) => ({ ...r, date: r.reading_date }));
+
+      if (limitMatch) {
+        const limit = params[Number(limitMatch[1]) - 1];
+        const offset = params[Number(limitMatch[2]) - 1];
+        rows = rows.slice(offset, offset + limit);
+      }
 
       return { rowCount: rows.length, rows };
     }
@@ -302,5 +328,48 @@ describe('Readings API (/api/readings)', () => {
       .delete(`/api/readings/${readingId}`)
       .set('Authorization', `Bearer ${tokenB}`);
     expect(deleteB.status).toBe(404);
+  });
+
+  it('supports pagination via ?page=1&limit=2 on GET /api/readings', async () => {
+    const slots = [
+      'Morning (fasting)',
+      'After breakfast',
+      'After lunch',
+      'After dinner',
+    ];
+    for (let i = 0; i < slots.length; i += 1) {
+      await request(app)
+        .post('/api/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({ date: today, slot: slots[i], value: 100 + i * 10 });
+    }
+
+    const page1 = await request(app)
+      .get('/api/readings?page=1&limit=2')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(page1.status).toBe(200);
+    expect(page1.body.readings).toHaveLength(2);
+    expect(page1.body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 4,
+      totalPages: 2,
+    });
+
+    const page2 = await request(app)
+      .get('/api/readings?page=2&limit=2')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(page2.status).toBe(200);
+    expect(page2.body.readings).toHaveLength(2);
+    expect(page2.body.readings.map((r) => r.slot)).toEqual([
+      'After lunch',
+      'After dinner',
+    ]);
+
+    const badPage = await request(app)
+      .get('/api/readings?page=0&limit=20')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(badPage.status).toBe(400);
+    expect(badPage.body.error).toBe('Invalid pagination parameters.');
   });
 });
