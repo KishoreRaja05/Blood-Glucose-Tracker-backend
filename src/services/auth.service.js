@@ -6,6 +6,7 @@ const { createHttpError } = require('../utils/errors');
 const {
   validateRegisterInput,
   validateLoginInput,
+  validateProfileUpdateInput,
 } = require('../utils/validation');
 
 const SALT_ROUNDS = 10;
@@ -109,8 +110,57 @@ async function getProfile(userId) {
   return formatUser(result.rows[0]);
 }
 
+/**
+ * Updates the authenticated user's name and/or password.
+ */
+async function updateProfile(userId, payload) {
+  const updates = validateProfileUpdateInput(payload);
+
+  const existingResult = await db.query(
+    `SELECT id, name, email, password_hash, created_at
+     FROM users
+     WHERE id = $1
+     LIMIT 1`,
+    [userId]
+  );
+
+  if (existingResult.rowCount === 0) {
+    throw createHttpError(404, 'User not found.');
+  }
+
+  const existingUser = existingResult.rows[0];
+  const nextName =
+    updates.name !== undefined ? updates.name : existingUser.name;
+  let nextPasswordHash = existingUser.password_hash;
+
+  if (updates.newPassword !== undefined) {
+    const matches = await bcrypt.compare(
+      updates.currentPassword,
+      existingUser.password_hash
+    );
+    if (!matches) {
+      throw createHttpError(401, 'Current password is incorrect.');
+    }
+    nextPasswordHash = await bcrypt.hash(updates.newPassword, SALT_ROUNDS);
+  }
+
+  const updatedResult = await db.query(
+    `UPDATE users
+     SET name = $1,
+         password_hash = $2
+     WHERE id = $3
+     RETURNING id, name, email, created_at`,
+    [nextName, nextPasswordHash, userId]
+  );
+
+  const user = formatUser(updatedResult.rows[0]);
+  const token = signToken(user);
+  return { user, token };
+}
+
 module.exports = {
   register,
   login,
   getProfile,
+  updateProfile,
 };

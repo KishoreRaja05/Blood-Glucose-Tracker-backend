@@ -61,6 +61,32 @@ jest.mock('../src/config/db', () => ({
       };
     }
 
+    if (normalized.startsWith('SELECT id, name, email, password_hash, created_at FROM users WHERE id = $1')) {
+      const found = mockState.users.filter((u) => u.id === params[0]);
+      return { rowCount: found.length, rows: found };
+    }
+
+    if (normalized.startsWith('UPDATE users SET name = $1, password_hash = $2 WHERE id = $3')) {
+      const [name, passwordHash, userId] = params;
+      const target = mockState.users.find((u) => u.id === userId);
+      if (!target) {
+        return { rowCount: 0, rows: [] };
+      }
+      target.name = name;
+      target.password_hash = passwordHash;
+      return {
+        rowCount: 1,
+        rows: [
+          {
+            id: target.id,
+            name: target.name,
+            email: target.email,
+            created_at: target.created_at,
+          },
+        ],
+      };
+    }
+
     throw new Error(`Unhandled query in auth.test.js: ${normalized}`);
   }),
   pool: { end: jest.fn() },
@@ -232,6 +258,94 @@ describe('Auth API (/api/auth)', () => {
           email: 'kishore@example.com',
         })
       );
+    });
+  });
+
+  describe('PUT /api/auth/me', () => {
+    it('updates the authenticated user name and returns a refreshed token', async () => {
+      const reg = await request(app).post('/api/auth/register').send({
+        name: 'Kishore',
+        email: 'kishore@example.com',
+        password: 'Password123!',
+      });
+
+      const updateRes = await request(app)
+        .put('/api/auth/me')
+        .set('Authorization', `Bearer ${reg.body.token}`)
+        .send({ name: 'Kishore Raja' });
+
+      expect(updateRes.status).toBe(200);
+      expect(updateRes.body.token).toEqual(expect.any(String));
+      expect(updateRes.body.user).toEqual(
+        expect.objectContaining({
+          id: 1,
+          name: 'Kishore Raja',
+          email: 'kishore@example.com',
+        })
+      );
+    });
+
+    it('updates password when current password matches and allows login with new password', async () => {
+      const reg = await request(app).post('/api/auth/register').send({
+        name: 'Kishore',
+        email: 'kishore@example.com',
+        password: 'OldPassword1!',
+      });
+
+      const updateRes = await request(app)
+        .put('/api/auth/me')
+        .set('Authorization', `Bearer ${reg.body.token}`)
+        .send({
+          currentPassword: 'OldPassword1!',
+          newPassword: 'NewPassword2!',
+        });
+
+      expect(updateRes.status).toBe(200);
+
+      const loginNew = await request(app).post('/api/auth/login').send({
+        email: 'kishore@example.com',
+        password: 'NewPassword2!',
+      });
+      expect(loginNew.status).toBe(200);
+    });
+
+    it('rejects password update when current password is incorrect', async () => {
+      const reg = await request(app).post('/api/auth/register').send({
+        name: 'Kishore',
+        email: 'kishore@example.com',
+        password: 'OldPassword1!',
+      });
+
+      const updateRes = await request(app)
+        .put('/api/auth/me')
+        .set('Authorization', `Bearer ${reg.body.token}`)
+        .send({
+          currentPassword: 'WrongPassword!',
+          newPassword: 'NewPassword2!',
+        });
+
+      expect(updateRes.status).toBe(401);
+      expect(updateRes.body.error).toBe('Current password is incorrect.');
+    });
+
+    it('rejects empty name or missing authentication on PUT /api/auth/me', async () => {
+      const unauth = await request(app)
+        .put('/api/auth/me')
+        .send({ name: 'Test' });
+      expect(unauth.status).toBe(401);
+
+      const reg = await request(app).post('/api/auth/register').send({
+        name: 'Kishore',
+        email: 'kishore@example.com',
+        password: 'Password123!',
+      });
+
+      const emptyName = await request(app)
+        .put('/api/auth/me')
+        .set('Authorization', `Bearer ${reg.body.token}`)
+        .send({ name: '   ' });
+      expect(emptyName.status).toBe(400);
+      expect(emptyName.body.error).toBe('Name is required.');
     });
   });
 });

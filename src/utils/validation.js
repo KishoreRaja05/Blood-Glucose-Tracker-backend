@@ -81,6 +81,49 @@ function validateLoginInput(payload = {}) {
 }
 
 /**
+ * Validates profile update fields (name and optional password change).
+ */
+function validateProfileUpdateInput(payload = {}) {
+  const result = {};
+
+  if (payload.name !== undefined) {
+    const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+    if (!name) {
+      throw createHttpError(400, 'Name is required.');
+    }
+    result.name = name;
+  }
+
+  const wantsPasswordChange =
+    payload.newPassword !== undefined || payload.currentPassword !== undefined;
+
+  if (wantsPasswordChange) {
+    const currentPassword =
+      typeof payload.currentPassword === 'string' ? payload.currentPassword : '';
+    const newPassword =
+      typeof payload.newPassword === 'string' ? payload.newPassword : '';
+
+    if (!currentPassword) {
+      throw createHttpError(400, 'Current password is required.');
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      throw createHttpError(
+        400,
+        `New password must be at least ${MIN_PASSWORD_LENGTH} characters.`
+      );
+    }
+    result.currentPassword = currentPassword;
+    result.newPassword = newPassword;
+  }
+
+  if (result.name === undefined && !wantsPasswordChange) {
+    throw createHttpError(400, 'No profile updates provided.');
+  }
+
+  return result;
+}
+
+/**
  * Validates reading input fields (date, slot, value) against required rules.
  */
 function validateReadingInput(payload = {}, options = {}) {
@@ -145,6 +188,7 @@ module.exports = {
   isValidDateString,
   validateRegisterInput,
   validateLoginInput,
+  validateProfileUpdateInput,
   validateReadingInput,
   parsePositiveIntId,
 };
