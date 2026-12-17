@@ -1,14 +1,35 @@
-require('dotenv').config();
+const crypto = require('crypto');
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+
+const nodeEnv = process.env.NODE_ENV || 'development';
+const isTestEnv = nodeEnv === 'test';
+
+function requireEnv(name) {
+  const value = process.env[name];
+  if (!value || !String(value).trim()) {
+    throw new Error(
+      `Missing required environment variable: ${name}. Set it in .env or the host environment.`
+    );
+  }
+  return value.trim();
+}
+
+const databaseUrl = isTestEnv
+  ? process.env.DATABASE_URL || ''
+  : requireEnv('DATABASE_URL');
+
+const jwtSecret = isTestEnv
+  ? process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex')
+  : requireEnv('JWT_SECRET');
 
 const env = {
   port: Number(process.env.PORT) || 8003,
-  databaseUrl:
-    process.env.DATABASE_URL ||
-    'postgres://postgres:postgres@localhost:5432/sweety',
-  jwtSecret: process.env.JWT_SECRET || 'dev_insecure_secret_change_me',
+  databaseUrl,
+  jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:3003',
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
 };
 
 module.exports = env;
