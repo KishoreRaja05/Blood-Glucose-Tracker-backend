@@ -47,15 +47,39 @@ jest.mock('../src/config/db', () => ({
       };
     }
 
-    // Daily listReadings query
+    // listReadings query (date or from/to range)
     if (normalized.includes('FROM readings WHERE') && normalized.includes('ORDER BY')) {
-      const [userId, targetDate] = params;
-      const rows = mockState.readings
-        .filter((r) => r.user_id === userId && r.reading_date === targetDate)
-        .sort(
-          (a, b) => (SLOT_ORDER[a.slot] || 5) - (SLOT_ORDER[b.slot] || 5)
-        )
+      const userId = params[0];
+      let rows = mockState.readings.filter((r) => r.user_id === userId);
+      const eqMatch = normalized.match(/reading_date = \$(\d+)/);
+      const gteMatch = normalized.match(/reading_date >= \$(\d+)/);
+      const lteMatch = normalized.match(/reading_date <= \$(\d+)/);
+
+      if (eqMatch) {
+        rows = rows.filter(
+          (r) => r.reading_date === params[Number(eqMatch[1]) - 1]
+        );
+      }
+      if (gteMatch) {
+        rows = rows.filter(
+          (r) => r.reading_date >= params[Number(gteMatch[1]) - 1]
+        );
+      }
+      if (lteMatch) {
+        rows = rows.filter(
+          (r) => r.reading_date <= params[Number(lteMatch[1]) - 1]
+        );
+      }
+
+      rows = [...rows]
+        .sort((a, b) => {
+          if (a.reading_date !== b.reading_date) {
+            return a.reading_date < b.reading_date ? 1 : -1;
+          }
+          return (SLOT_ORDER[a.slot] || 5) - (SLOT_ORDER[b.slot] || 5);
+        })
         .map((r) => ({ ...r, date: r.reading_date }));
+
       return { rowCount: rows.length, rows };
     }
 
@@ -232,5 +256,121 @@ describe('Reports API (/api/reports)', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Please enter a valid date.');
+  });
+
+  it('serves separated daily, month-to-date, monthly, and analytics endpoints', async () => {
+    mockState.readings.push(
+      {
+        id: 1,
+        user_id: 1,
+        reading_date: '2026-10-15',
+        slot: 'Morning (fasting)',
+        value: 65,
+      },
+      {
+        id: 2,
+        user_id: 1,
+        reading_date: '2026-10-15',
+        slot: 'After breakfast',
+        value: 135,
+      },
+      {
+        id: 3,
+        user_id: 1,
+        reading_date: '2026-10-10',
+        slot: 'After lunch',
+        value: 165,
+      },
+      {
+        id: 4,
+        user_id: 1,
+        reading_date: '2026-10-05',
+        slot: 'After dinner',
+        value: 210,
+      },
+      {
+        id: 5,
+        user_id: 1,
+        reading_date: '2026-09-12',
+        slot: 'Morning (fasting)',
+        value: 110,
+      }
+    );
+
+    const [dailyRes, mtdRes, monthlyRes, analyticsRes] = await Promise.all([
+      request(app)
+        .get('/api/reports/daily?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+      request(app)
+        .get('/api/reports/month-to-date?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+      request(app)
+        .get('/api/reports/monthly?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+      request(app)
+        .get('/api/reports/analytics?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+    ]);
+
+    expect(dailyRes.status).toBe(200);
+    expect(dailyRes.body.stats).toEqual({
+      count: 2,
+      highest: 135,
+      lowest: 65,
+      average: 100,
+    });
+    expect(dailyRes.body.readings).toHaveLength(2);
+
+    expect(mtdRes.status).toBe(200);
+    expect(mtdRes.body.stats).toEqual({
+      count: 4,
+      highest: 210,
+      lowest: 65,
+      average: 143.8,
+    });
+
+    expect(monthlyRes.status).toBe(200);
+    expect(monthlyRes.body.stats).toEqual({
+      count: 1,
+      highest: 110,
+      lowest: 110,
+      average: 110,
+    });
+
+    expect(analyticsRes.status).toBe(200);
+    expect(analyticsRes.body.readings).toHaveLength(4);
+    expect(analyticsRes.body.bandDistribution).toEqual({
+      low: 1,
+      normal: 1,
+      elevated: 1,
+      high: 1,
+      total: 4,
+    });
+    expect(analyticsRes.body.slotAverages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slot: 'Morning (fasting)', average: 65, count: 1 }),
+        expect.objectContaining({ slot: 'After breakfast', average: 135, count: 1 }),
+        expect.objectContaining({ slot: 'After lunch', average: 165, count: 1 }),
+        expect.objectContaining({ slot: 'After dinner', average: 210, count: 1 }),
+      ])
+    );
+
+    const [dashEndpoint, analyticsEndpoint] = await Promise.all([
+      request(app)
+        .get('/api/dashboard?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+      request(app)
+        .get('/api/analytics?date=2026-10-15')
+        .set('Authorization', `Bearer ${tokenA}`),
+    ]);
+
+    expect(dashEndpoint.status).toBe(200);
+    expect(dashEndpoint.body.daily.stats.count).toBe(2);
+    expect(dashEndpoint.body.monthToDate.stats.count).toBe(4);
+    expect(dashEndpoint.body.monthly.stats.count).toBe(1);
+
+    expect(analyticsEndpoint.status).toBe(200);
+    expect(analyticsEndpoint.body.bandDistribution.total).toBe(4);
+    expect(analyticsEndpoint.body.readings).toHaveLength(4);
   });
 });
