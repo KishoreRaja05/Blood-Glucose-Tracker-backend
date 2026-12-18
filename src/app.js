@@ -15,12 +15,14 @@ const errorHandler = require('./middleware/errorHandler');
 const { createHttpError } = require('./utils/errors');
 
 const app = express();
+const allowedOrigin = env.clientUrl.replace(/\/+$/, '');
 
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(
   cors({
-    origin: env.clientUrl,
+    origin: allowedOrigin,
     credentials: true,
   })
 );
