@@ -51,4 +51,14 @@ async function requireDoctor(req, _res, next) {
   }
 }
 
-module.exports = { requireAuth, requireDoctor };
+/**
+ * Reading mutations are patient-only; doctors have a strictly read-only portal.
+ */
+function requirePatient(req, _res, next) {
+  if (req.user.role === 'doctor') {
+    return next(createHttpError(403, 'Doctor accounts cannot add or edit readings.'));
+  }
+  return next();
+}
+
+module.exports = { requireAuth, requireDoctor, requirePatient };
