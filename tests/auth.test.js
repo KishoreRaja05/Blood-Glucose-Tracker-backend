@@ -261,8 +261,8 @@ describe('Auth API (/api/auth)', () => {
 
     it('returns current user profile for a valid JWT', async () => {
       const registerRes = await request(app).post('/api/auth/register').send({
-        name: 'Kishore',
-        email: 'kishore@example.com',
+        name: 'Test Patient',
+        email: 'patient@example.com',
         password: 'Password123!',
       });
 
@@ -274,8 +274,8 @@ describe('Auth API (/api/auth)', () => {
       expect(meRes.body.user).toEqual(
         expect.objectContaining({
           id: 1,
-          name: 'Kishore',
-          email: 'kishore@example.com',
+          name: 'Test Patient',
+          email: 'patient@example.com',
         })
       );
     });
@@ -284,31 +284,31 @@ describe('Auth API (/api/auth)', () => {
   describe('PUT /api/auth/me', () => {
     it('updates the authenticated user name and returns a refreshed token', async () => {
       const reg = await request(app).post('/api/auth/register').send({
-        name: 'Kishore',
-        email: 'kishore@example.com',
+        name: 'Test Patient',
+        email: 'patient@example.com',
         password: 'Password123!',
       });
 
       const updateRes = await request(app)
         .put('/api/auth/me')
         .set('Authorization', `Bearer ${reg.body.token}`)
-        .send({ name: 'Kishore Raja' });
+        .send({ name: 'Updated Patient' });
 
       expect(updateRes.status).toBe(200);
       expect(updateRes.body.token).toEqual(expect.any(String));
       expect(updateRes.body.user).toEqual(
         expect.objectContaining({
           id: 1,
-          name: 'Kishore Raja',
-          email: 'kishore@example.com',
+          name: 'Updated Patient',
+          email: 'patient@example.com',
         })
       );
     });
 
     it('updates password when current password matches and allows login with new password', async () => {
       const reg = await request(app).post('/api/auth/register').send({
-        name: 'Kishore',
-        email: 'kishore@example.com',
+        name: 'Test Patient',
+        email: 'patient@example.com',
         password: 'OldPassword1!',
       });
 
@@ -323,7 +323,7 @@ describe('Auth API (/api/auth)', () => {
       expect(updateRes.status).toBe(200);
 
       const loginNew = await request(app).post('/api/auth/login').send({
-        email: 'kishore@example.com',
+        email: 'patient@example.com',
         password: 'NewPassword2!',
       });
       expect(loginNew.status).toBe(200);
@@ -331,8 +331,8 @@ describe('Auth API (/api/auth)', () => {
 
     it('rejects password update when current password is incorrect', async () => {
       const reg = await request(app).post('/api/auth/register').send({
-        name: 'Kishore',
-        email: 'kishore@example.com',
+        name: 'Test Patient',
+        email: 'patient@example.com',
         password: 'OldPassword1!',
       });
 
@@ -355,8 +355,8 @@ describe('Auth API (/api/auth)', () => {
       expect(unauth.status).toBe(401);
 
       const reg = await request(app).post('/api/auth/register').send({
-        name: 'Kishore',
-        email: 'kishore@example.com',
+        name: 'Test Patient',
+        email: 'patient@example.com',
         password: 'Password123!',
       });
 

@@ -6,6 +6,9 @@ Sweety is a full-stack web application where a diabetes patient can record up to
 
 - **Backend:** Node.js, Express (`Blood-Glucose-Tracker-backend` on port `8003`)
 - **Database:** PostgreSQL (`sweety` database)
+- **Caching:** Redis (optional report-aggregate cache with version-based invalidation)
+- **Background Jobs:** BullMQ + Redis (daily reminder worker)
+- **Roles:** Patient and Doctor (read-only assigned-patient reports)
 - **Frontend:** React + Vite + Recharts (`Blood-Glucose-Tracker-frontend` on port `3003`)
 - **Auth & Security:** JWT Bearer authentication + `bcrypt` password hashing
 - **Testing:** Jest + Supertest (backend) and Vitest + React Testing Library (frontend)
@@ -36,18 +39,21 @@ Sweety is a full-stack web application where a diabetes patient can record up to
      - **Monthly:** The entire previous calendar month (`1 Sep – 30 Sep 2026`).
 
 ### Bonus Features Included
+- **Redis Report Caching:** Daily, MTD, Monthly, Dashboard, and Analytics aggregates are cached per user and selected date. Creating, updating, or deleting a reading increments a per-user version key, so stale report entries are never served (old entries simply expire via TTL). If Redis is unavailable, the API serves uncached results without interruption.
+- **Daily Reminder Worker:** A BullMQ cron job (default `09:00 Asia/Kolkata`) finds users with fewer than 4 readings that day and writes one idempotent row per user per date into `reminder_logs`, plus a console summary.
+- **Doctor Portal:** Seeded doctor account with a `/doctor` page listing assigned patients (`doctor_patients`) and read-only Daily, Month-to-Date, and Monthly reports. The backend re-checks the doctor role from the database and denies unassigned patients (403); patients cannot access any `/api/doctor` route. Doctor reads reuse the patient's cached report keys.
 - **Pagination:** `GET /api/readings?page=1&limit=20` returns `{ readings, pagination: { page, limit, total, totalPages } }`.
 - **Monthly Trend Chart:** Interactive Recharts line chart showing daily average glucose across the selected month-to-date range.
-- **Docker Compose:** `docker-compose.yml` + `Dockerfile`s to start PostgreSQL, backend (`8003`), and frontend (`3003`).
+- **Docker Compose:** `docker-compose.yml` + `Dockerfile`s to start PostgreSQL (`5432`), Redis (`6379`), backend (`8003`), BullMQ reminder worker, and frontend (`3003`).
 - **Frontend Unit Tests:** Vitest + React Testing Library test suite for `ReadingForm` validation and submission.
 
 ## Project Structure
 
 ```text
-e:\blood\
+sweety/
 ├── Blood-Glucose-Tracker-backend/   # Node.js + Express API, PostgreSQL schema/seed, Jest tests
 ├── Blood-Glucose-Tracker-frontend/  # React + Vite frontend, Recharts, Vitest + RTL tests
-├── docker-compose.yml               # PostgreSQL + backend + frontend containers
+├── docker-compose.yml               # PostgreSQL + Redis + backend + worker + frontend containers
 ├── .env.example                     # Reference environment variables (no real secrets)
 ├── agent.md                         # Phased build plan and architecture notes
 └── README.md
@@ -58,6 +64,7 @@ e:\blood\
 ### 1. Prerequisites
 - Node.js (v18+ / v20+)
 - PostgreSQL (v15+ local install, or Docker)
+- Redis (v7+ local install or Docker) — optional; caching is skipped automatically when Redis is unavailable
 
 ### 2. Environment Variables
 Copy `.env.example` in each folder if customizing defaults (no real secrets committed):
@@ -67,6 +74,11 @@ Copy `.env.example` in each folder if customizing defaults (no real secrets comm
   - `JWT_SECRET=replace_with_a_long_random_secret`
   - `JWT_EXPIRES_IN=7d`
   - `CLIENT_URL=http://localhost:3003`
+  - `REDIS_URL=redis://127.0.0.1:6379` (optional cache)
+  - `CACHE_ENABLED=true` (set `false` to disable caching; disabled automatically in tests)
+  - `CACHE_TTL_SECONDS=300`
+  - `REMINDER_CRON=0 9 * * *` (daily reminder schedule)
+  - `REMINDER_TIMEZONE=Asia/Kolkata`
 - **Frontend (`Blood-Glucose-Tracker-frontend/.env.example`):**
   - `VITE_API_URL=http://localhost:8003/api`
 
@@ -84,9 +96,9 @@ npm install
 ```
 
 **Demo Account Credentials (created by `npm run db:seed`):**
-- **Email:** `demo@sweety.app`
-- **Password:** `Password123!`
-- Seed script populates **39 sample readings** across the current and previous months. (A **"Fill Demo"** button is also available on the Login screen.)
+- **Patient:** `demo@sweety.app` / `Password123!`
+- **Doctor:** `doctor@sweety.app` / `Password123!` (assigned to the demo patient; click **"Enter Doctor Demo"** on the Login screen to sign in and open `/doctor` in one click)
+- Seed script populates **up to 39 sample readings** across the current and previous months. (A **"Fill Demo"** button is also available on the Login screen.)
 
 ### 4. Run Servers
 ```bash
@@ -103,15 +115,22 @@ npm run dev
 ```bash
 docker compose up --build
 ```
-This starts PostgreSQL (`5432`), runs migrations + seed and starts the API (`8003`), and starts the React frontend (`3003`).
+This starts PostgreSQL (`5432`), Redis (`6379`), runs migrations + seed and starts the API (`8003`), registers the daily reminder cron and starts the BullMQ worker, and starts the React frontend (`3003`).
 
-### 6. Run Tests & Production Build
+### 6. Run the Daily Reminder Worker (Local)
 ```bash
-# Backend Jest + Supertest suite (6 suites, 31 tests)
+cd Blood-Glucose-Tracker-backend
+npm run jobs:schedule      # register/update the idempotent daily cron
+npm run worker:reminders   # process queued reminder jobs
+```
+
+### 7. Run Tests & Production Build
+```bash
+# Backend Jest + Supertest suite (9 suites, 58 tests)
 cd Blood-Glucose-Tracker-backend
 npm test
 
-# Frontend Vitest + React Testing Library suite (1 file, 6 tests)
+# Frontend Vitest + React Testing Library suite (4 files, 13 tests)
 cd ../Blood-Glucose-Tracker-frontend
 npm test
 
@@ -127,6 +146,4 @@ npm run build
   - "Today" and future-date checks use the user's local calendar date (`YYYY-MM-DD`).
   - Monthly averages are rounded to 1 decimal place (`ROUND(AVG(value)::numeric, 1)`).
 - **What I'd Improve With More Time:**
-  - Add Redis caching for report aggregates (invalidated on reading create/update/delete).
-  - Add a BullMQ daily reminder background job for users with fewer than 4 readings.
-  - Add a Doctor role with read-only patient report dashboards and E2E Playwright browser tests in CI.
+  - Add E2E Playwright browser tests in CI.
