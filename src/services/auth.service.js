@@ -16,13 +16,14 @@ function formatUser(row) {
     id: row.id,
     name: row.name,
     email: row.email,
+    role: row.role || 'patient',
     createdAt: row.created_at,
   };
 }
 
 function signToken(user) {
   return jwt.sign(
-    { sub: user.id, name: user.name, email: user.email },
+    { sub: user.id, name: user.name, email: user.email, role: user.role },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn }
   );
@@ -48,7 +49,7 @@ async function register(payload) {
     const result = await db.query(
       `INSERT INTO users (name, email, password_hash)
        VALUES ($1, $2, $3)
-       RETURNING id, name, email, created_at`,
+       RETURNING id, name, email, role, created_at`,
       [name, email, passwordHash]
     );
     const user = formatUser(result.rows[0]);
@@ -69,7 +70,7 @@ async function login(payload) {
   const { email, password } = validateLoginInput(payload);
 
   const result = await db.query(
-    `SELECT id, name, email, password_hash, created_at
+    `SELECT id, name, email, password_hash, role, created_at
      FROM users
      WHERE email = $1
      LIMIT 1`,
@@ -96,7 +97,7 @@ async function login(payload) {
  */
 async function getProfile(userId) {
   const result = await db.query(
-    `SELECT id, name, email, created_at
+    `SELECT id, name, email, role, created_at
      FROM users
      WHERE id = $1
      LIMIT 1`,
@@ -117,7 +118,7 @@ async function updateProfile(userId, payload) {
   const updates = validateProfileUpdateInput(payload);
 
   const existingResult = await db.query(
-    `SELECT id, name, email, password_hash, created_at
+    `SELECT id, name, email, password_hash, role, created_at
      FROM users
      WHERE id = $1
      LIMIT 1`,
@@ -149,7 +150,7 @@ async function updateProfile(userId, payload) {
      SET name = $1,
          password_hash = $2
      WHERE id = $3
-     RETURNING id, name, email, created_at`,
+     RETURNING id, name, email, role, created_at`,
     [nextName, nextPasswordHash, userId]
   );
 

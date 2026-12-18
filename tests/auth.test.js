@@ -1,4 +1,5 @@
 const request = require('supertest');
+const jwt = require('jsonwebtoken');
 
 // In-memory store backing mocked pg queries so auth tests run deterministically
 const mockState = {
@@ -37,18 +38,19 @@ jest.mock('../src/config/db', () => ({
             id: user.id,
             name: user.name,
             email: user.email,
+            role: user.role || 'patient',
             created_at: user.created_at,
           },
         ],
       };
     }
 
-    if (normalized.startsWith('SELECT id, name, email, password_hash, created_at FROM users WHERE email = $1')) {
+    if (normalized.startsWith('SELECT id, name, email, password_hash, role, created_at FROM users WHERE email = $1')) {
       const found = mockState.users.filter((u) => u.email === params[0]);
       return { rowCount: found.length, rows: found };
     }
 
-    if (normalized.startsWith('SELECT id, name, email, created_at FROM users WHERE id = $1')) {
+    if (normalized.startsWith('SELECT id, name, email, role, created_at FROM users WHERE id = $1')) {
       const found = mockState.users.filter((u) => u.id === params[0]);
       return {
         rowCount: found.length,
@@ -56,12 +58,13 @@ jest.mock('../src/config/db', () => ({
           id: u.id,
           name: u.name,
           email: u.email,
+          role: u.role || 'patient',
           created_at: u.created_at,
         })),
       };
     }
 
-    if (normalized.startsWith('SELECT id, name, email, password_hash, created_at FROM users WHERE id = $1')) {
+    if (normalized.startsWith('SELECT id, name, email, password_hash, role, created_at FROM users WHERE id = $1')) {
       const found = mockState.users.filter((u) => u.id === params[0]);
       return { rowCount: found.length, rows: found };
     }
@@ -81,6 +84,7 @@ jest.mock('../src/config/db', () => ({
             id: target.id,
             name: target.name,
             email: target.email,
+            role: target.role || 'patient',
             created_at: target.created_at,
           },
         ],
@@ -193,6 +197,22 @@ describe('Auth API (/api/auth)', () => {
         })
       );
       expect(res.body.user.password_hash).toBeUndefined();
+    });
+
+    it('includes the role in the user payload and JWT', async () => {
+      const doctor = mockState.users.find((u) => u.email === 'demo@sweety.app');
+      doctor.role = 'doctor';
+
+      const res = await request(app).post('/api/auth/login').send({
+        email: 'demo@sweety.app',
+        password: 'Password123!',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.user.role).toBe('doctor');
+      expect(jwt.decode(res.body.token)).toEqual(
+        expect.objectContaining({ sub: doctor.id, role: 'doctor' })
+      );
     });
 
     it('rejects wrong password with 401', async () => {

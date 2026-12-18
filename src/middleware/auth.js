@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
+const db = require('../config/db');
 const { createHttpError } = require('../utils/errors');
 
 /**
@@ -19,6 +20,7 @@ function requireAuth(req, _res, next) {
       id: Number(payload.sub),
       name: payload.name,
       email: payload.email,
+      role: payload.role || 'patient',
     };
     return next();
   } catch (_err) {
@@ -26,4 +28,27 @@ function requireAuth(req, _res, next) {
   }
 }
 
-module.exports = { requireAuth };
+/**
+ * Re-checks the current role from the database (never trusting the JWT alone)
+ * so a token is not enough to access doctor-only endpoints.
+ */
+async function requireDoctor(req, _res, next) {
+  try {
+    const result = await db.query(
+      'SELECT role FROM users WHERE id = $1 LIMIT 1',
+      [req.user.id]
+    );
+    const role = result.rows[0] && result.rows[0].role;
+
+    if (result.rowCount === 0 || role !== 'doctor') {
+      return next(createHttpError(403, 'Doctor access required.'));
+    }
+
+    req.user.role = role;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = { requireAuth, requireDoctor };

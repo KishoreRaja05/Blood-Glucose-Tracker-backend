@@ -6,8 +6,10 @@ const db = require('./config/db');
 const authRoutes = require('./routes/auth.routes');
 const readingsRoutes = require('./routes/readings.routes');
 const reportsRoutes = require('./routes/reports.routes');
+const redis = require('./config/redis');
 const dashboardRoutes = require('./routes/dashboard.routes');
 const analyticsRoutes = require('./routes/analytics.routes');
+const doctorRoutes = require('./routes/doctor.routes');
 const requestLogger = require('./middleware/requestLogger');
 const errorHandler = require('./middleware/errorHandler');
 const { createHttpError } = require('./utils/errors');
@@ -37,7 +39,12 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/health/ready', async (_req, res) => {
   try {
     await db.query('SELECT 1');
-    res.json({ status: 'ready', database: 'connected' });
+    const cacheStatus = redis.isEnabled()
+      ? redis.getClient().status === 'ready'
+        ? 'connected'
+        : 'disconnected'
+      : 'disabled';
+    res.json({ status: 'ready', database: 'connected', cache: cacheStatus });
   } catch (_err) {
     res.status(503).json({ status: 'unavailable', database: 'disconnected' });
   }
@@ -48,6 +55,7 @@ app.use('/api/readings', readingsRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/doctor', doctorRoutes);
 
 app.use((_req, _res, next) => {
   next(createHttpError(404, 'Route not found.'));

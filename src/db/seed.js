@@ -1,9 +1,16 @@
 const bcrypt = require('bcrypt');
 const { pool } = require('../config/db');
+const cache = require('../services/cache.service');
 
 const DEMO_USER = {
   name: 'Demo Patient',
   email: 'demo@sweety.app',
+  password: 'Password123!',
+};
+
+const DEMO_DOCTOR = {
+  name: 'Dr. Meera Iyer',
+  email: 'doctor@sweety.app',
   password: 'Password123!',
 };
 
@@ -63,7 +70,10 @@ async function seed() {
   try {
     await client.query('BEGIN');
 
-    const passwordHash = await bcrypt.hash(DEMO_USER.password, 10);
+    const [passwordHash, doctorPasswordHash] = await Promise.all([
+      bcrypt.hash(DEMO_USER.password, 10),
+      bcrypt.hash(DEMO_DOCTOR.password, 10),
+    ]);
     const userRes = await client.query(
       `INSERT INTO users (name, email, password_hash)
        VALUES ($1, $2, $3)
@@ -84,9 +94,29 @@ async function seed() {
       );
     }
 
+    const doctorRes = await client.query(
+      `INSERT INTO users (name, email, password_hash, role)
+       VALUES ($1, $2, $3, 'doctor')
+       ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, role = 'doctor'
+       RETURNING id`,
+      [DEMO_DOCTOR.name, DEMO_DOCTOR.email, doctorPasswordHash]
+    );
+    const doctorId = doctorRes.rows[0].id;
+
+    await client.query(
+      `INSERT INTO doctor_patients (doctor_id, patient_id)
+       VALUES ($1, $2)
+       ON CONFLICT (doctor_id, patient_id) DO NOTHING`,
+      [doctorId, userId]
+    );
+
     await client.query('COMMIT');
+    await cache.invalidateUser(userId);
     console.log(
       `Seeded demo user (${DEMO_USER.email} / ${DEMO_USER.password}) with ${readings.length} readings.`
+    );
+    console.log(
+      `Seeded demo doctor (${DEMO_DOCTOR.email} / ${DEMO_DOCTOR.password}) assigned to the demo patient.`
     );
   } catch (err) {
     await client.query('ROLLBACK');
@@ -98,9 +128,14 @@ async function seed() {
 
 if (require.main === module) {
   seed()
-    .then(() => pool.end())
-    .catch((err) => {
+    .then(async () => {
+      await cache.shutdown();
+      await pool.end();
+    })
+    .catch(async (err) => {
       console.error('Database seed failed:', err);
+      await cache.shutdown().catch(() => {});
+      await pool.end().catch(() => {});
       process.exit(1);
     });
 }
