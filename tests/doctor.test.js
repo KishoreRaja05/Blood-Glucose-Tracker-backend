@@ -77,6 +77,81 @@ jest.mock('../src/config/db', () => ({
       };
     }
 
+    // Doctor read-only readings/analytics queries (assigned patients only).
+    if (
+      normalized.includes('FROM readings r') &&
+      normalized.includes('JOIN doctor_patients dp')
+    ) {
+      const doctorId = params[0];
+      const assignedIds = mockState.assignments
+        .filter((a) => a.doctor_id === doctorId)
+        .map((a) => a.patient_id);
+      let rows = mockState.readings.filter((r) => assignedIds.includes(r.user_id));
+
+      const patientMatch = normalized.match(/r\.user_id = \$(\d+)/);
+      const dateMatch = normalized.match(/r\.reading_date = \$(\d+)/);
+      const fromMatch = normalized.match(/r\.reading_date >= \$(\d+)/);
+      const toMatch = normalized.match(/r\.reading_date <= \$(\d+)/);
+      const slotMatch = normalized.match(/r\.slot = \$(\d+)/);
+      const minMatch = normalized.match(/r\.value >= \$(\d+)/);
+      const maxMatch = normalized.match(/r\.value <= \$(\d+)/);
+
+      if (patientMatch) {
+        rows = rows.filter((r) => r.user_id === params[Number(patientMatch[1]) - 1]);
+      }
+      if (dateMatch) {
+        rows = rows.filter((r) => r.reading_date === params[Number(dateMatch[1]) - 1]);
+      }
+      if (fromMatch) {
+        rows = rows.filter((r) => r.reading_date >= params[Number(fromMatch[1]) - 1]);
+      }
+      if (toMatch) {
+        rows = rows.filter((r) => r.reading_date <= params[Number(toMatch[1]) - 1]);
+      }
+      if (slotMatch) {
+        rows = rows.filter((r) => r.slot === params[Number(slotMatch[1]) - 1]);
+      }
+      if (minMatch) {
+        rows = rows.filter((r) => r.value >= params[Number(minMatch[1]) - 1]);
+      }
+      if (maxMatch) {
+        rows = rows.filter((r) => r.value <= params[Number(maxMatch[1]) - 1]);
+      }
+
+      if (normalized.startsWith('SELECT COUNT(*)::int AS total FROM readings r')) {
+        return { rowCount: 1, rows: [{ total: rows.length }] };
+      }
+
+      rows = [...rows]
+        .sort((a, b) => {
+          if (a.reading_date !== b.reading_date) {
+            return a.reading_date < b.reading_date ? 1 : -1;
+          }
+          return (SLOT_ORDER[a.slot] || 5) - (SLOT_ORDER[b.slot] || 5);
+        })
+        .map((r) => {
+          const patient = mockState.users.find((u) => u.id === r.user_id);
+          return {
+            id: r.id,
+            user_id: r.user_id,
+            patient_name: patient?.name,
+            patient_email: patient?.email,
+            date: r.reading_date,
+            slot: r.slot,
+            value: r.value,
+          };
+        });
+
+      const limitMatch = normalized.match(/LIMIT \$(\d+) OFFSET \$(\d+)/);
+      if (limitMatch) {
+        const limit = params[Number(limitMatch[1]) - 1];
+        const offset = params[Number(limitMatch[2]) - 1];
+        rows = rows.slice(offset, offset + limit);
+      }
+
+      return { rowCount: rows.length, rows };
+    }
+
     // listReadings query used inside the daily report.
     if (normalized.includes('FROM readings WHERE') && normalized.includes('ORDER BY')) {
       const userId = params[0];
@@ -218,6 +293,144 @@ describe('Doctor API (/api/doctor)', () => {
     expect(res.body.error).toBe('Please enter a valid date.');
   });
 
+  it('lists paginated readings across assigned patients with filters', async () => {
+    mockState.readings.push(
+      {
+        id: 3,
+        user_id: patientB.id,
+        reading_date: '2026-10-15',
+        slot: 'After lunch',
+        value: 160,
+      },
+      {
+        id: 4,
+        user_id: patientB.id,
+        reading_date: '2026-10-14',
+        slot: 'Morning (fasting)',
+        value: 85,
+      },
+      {
+        id: 5,
+        user_id: patientC.id,
+        reading_date: '2026-10-15',
+        slot: 'After dinner',
+        value: 200,
+      }
+    );
+
+    const filtered = await request(app)
+      .get(
+        '/api/doctor/readings?page=1&limit=2&from=2026-10-15&to=2026-10-15&slot=After%20lunch&minValue=100&maxValue=200'
+      )
+      .set('Authorization', `Bearer ${doctorToken}`);
+
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.readings).toEqual([
+      expect.objectContaining({
+        id: 3,
+        userId: patientB.id,
+        patientName: patientB.name,
+        value: 160,
+      }),
+    ]);
+    expect(filtered.body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 1,
+      totalPages: 1,
+    });
+
+    const unfiltered = await request(app)
+      .get('/api/doctor/readings?page=1&limit=2')
+      .set('Authorization', `Bearer ${doctorToken}`);
+
+    expect(unfiltered.status).toBe(200);
+    expect(unfiltered.body.readings.map((r) => r.id)).toEqual([1, 2]);
+    expect(unfiltered.body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 4,
+      totalPages: 2,
+    });
+  });
+
+  it('denies doctor reading and analytics access for an unassigned patient filter', async () => {
+    const readingsRes = await request(app)
+      .get(`/api/doctor/readings?patientId=${patientC.id}`)
+      .set('Authorization', `Bearer ${doctorToken}`);
+    expect(readingsRes.status).toBe(403);
+    expect(readingsRes.body.error).toBe('You are not assigned to this patient.');
+
+    const analyticsRes = await request(app)
+      .get(`/api/doctor/analytics?patientId=${patientC.id}`)
+      .set('Authorization', `Bearer ${doctorToken}`);
+    expect(analyticsRes.status).toBe(403);
+    expect(analyticsRes.body.error).toBe('You are not assigned to this patient.');
+
+    const patientRes = await request(app)
+      .get('/api/doctor/readings')
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(patientRes.status).toBe(403);
+    expect(patientRes.body.error).toBe('Doctor access required.');
+  });
+
+  it('builds read-only analytics across assigned patients using the same filters', async () => {
+    mockState.readings.push(
+      {
+        id: 3,
+        user_id: patientB.id,
+        reading_date: '2026-10-15',
+        slot: 'After lunch',
+        value: 160,
+      },
+      {
+        id: 4,
+        user_id: patientB.id,
+        reading_date: '2026-10-14',
+        slot: 'Morning (fasting)',
+        value: 85,
+      }
+    );
+
+    const res = await request(app)
+      .get('/api/doctor/analytics?from=2026-10-15&to=2026-10-15&slot=After%20lunch')
+      .set('Authorization', `Bearer ${doctorToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.stats).toEqual({
+      count: 1,
+      highest: 160,
+      lowest: 160,
+      average: 160,
+    });
+    expect(res.body.slotAverages).toHaveLength(4);
+    expect(res.body.slotAverages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slot: 'After lunch', count: 1, average: 160 }),
+      ])
+    );
+    expect(res.body.bandDistribution).toEqual({
+      low: 0,
+      normal: 0,
+      elevated: 1,
+      high: 0,
+      total: 1,
+    });
+    expect(res.body.byPatient).toEqual([
+      expect.objectContaining({ id: patientA.id, stats: expect.objectContaining({ count: 0 }) }),
+      expect.objectContaining({ id: patientB.id, stats: expect.objectContaining({ count: 1 }) }),
+    ]);
+
+    const scoped = await request(app)
+      .get(`/api/doctor/analytics?patientId=${patientB.id}`)
+      .set('Authorization', `Bearer ${doctorToken}`);
+
+    expect(scoped.status).toBe(200);
+    expect(scoped.body.byPatient).toHaveLength(1);
+    expect(scoped.body.stats.count).toBe(2);
+    expect(scoped.body.stats.average).toBe(122.5);
+  });
+
   it('exposes no write endpoints under /api/doctor', async () => {
     const res = await request(app)
       .post('/api/doctor/patients')
@@ -225,5 +438,30 @@ describe('Doctor API (/api/doctor)', () => {
       .send({ patient_id: patientC.id });
 
     expect(res.status).toBe(404);
+  });
+
+  it('denies doctors access to reading add, edit, and delete operations', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const expectedError = 'Doctor accounts cannot add or edit readings.';
+
+    const create = await request(app)
+      .post('/api/readings')
+      .set('Authorization', `Bearer ${doctorToken}`)
+      .send({ date: today, slot: 'Morning (fasting)', value: 100 });
+    expect(create.status).toBe(403);
+    expect(create.body.error).toBe(expectedError);
+
+    const update = await request(app)
+      .put('/api/readings/1')
+      .set('Authorization', `Bearer ${doctorToken}`)
+      .send({ date: today, slot: 'Morning (fasting)', value: 110 });
+    expect(update.status).toBe(403);
+    expect(update.body.error).toBe(expectedError);
+
+    const remove = await request(app)
+      .delete('/api/readings/1')
+      .set('Authorization', `Bearer ${doctorToken}`);
+    expect(remove.status).toBe(403);
+    expect(remove.body.error).toBe(expectedError);
   });
 });

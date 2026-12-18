@@ -220,6 +220,7 @@ async function getReports(userId, rawDate) {
 
 module.exports = {
   getRangeStats,
+  buildAnalyticsBreakdown,
   getDailyReport,
   getMonthToDateReport,
   getMonthlyReport,

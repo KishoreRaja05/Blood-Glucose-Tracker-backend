@@ -8,6 +8,8 @@ const router = express.Router();
 router.use(requireAuth, requireDoctor);
 
 router.get('/patients', doctorController.listPatients);
+router.get('/readings', doctorController.listReadings);
+router.get('/analytics', doctorController.getAnalytics);
 router.get('/patients/:id/reports', doctorController.getPatientReports);
 
 module.exports = router;
