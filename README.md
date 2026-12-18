@@ -41,8 +41,8 @@ Sweety is a full-stack web application where a diabetes patient can record up to
 ### Bonus Features Included
 - **Redis Report Caching:** Daily, MTD, Monthly, Dashboard, and Analytics aggregates are cached per user and selected date. Creating, updating, or deleting a reading increments a per-user version key, so stale report entries are never served (old entries simply expire via TTL). If Redis is unavailable, the API serves uncached results without interruption.
 - **Daily Reminder Worker:** A BullMQ cron job (default `09:00 Asia/Kolkata`) finds users with fewer than 4 readings that day and writes one idempotent row per user per date into `reminder_logs`, plus a console summary.
-- **Doctor Portal:** Seeded doctor account with a `/doctor` page listing assigned patients (`doctor_patients`) and read-only Daily, Month-to-Date, and Monthly reports. The backend re-checks the doctor role from the database and denies unassigned patients (403); patients cannot access any `/api/doctor` route. Doctor reads reuse the patient's cached report keys.
-- **Pagination:** `GET /api/readings?page=1&limit=20` returns `{ readings, pagination: { page, limit, total, totalPages } }`.
+- **Doctor Portal:** Dedicated `/doctor/login` page for the seeded doctor account, with a `/doctor` page listing assigned patients (`doctor_patients`) and read-only Daily, Month-to-Date, and Monthly reports. The doctor sidebar also has read-only `/doctor/readings` and `/doctor/analytics` pages covering **all assigned patients**, with patient/date/slot/value filters. Backed by `GET /api/doctor/readings` (paginated) and `GET /api/doctor/analytics`; both reject unassigned patient filters (403). Doctors cannot open the patient `/dashboard`, `/readings`, `/analytics`, or `/profile` screens, and the API rejects reading add/edit/delete requests from doctor tokens (403). The backend re-checks the doctor role from the database; patients cannot access any `/api/doctor` route. Doctor report reads reuse the patient's cached report keys.
+- **Pagination:** `GET /api/readings?page=1&limit=20` returns `{ readings, pagination: { page, limit, total, totalPages } }`. The patient-only `/readings` page shows the full history with page-size selection (5/10/20/50), Previous/Next controls, and API-backed filters for date range (`from`/`to`), slot, and glucose value range (`minValue`/`maxValue`). The doctor-only `/doctor/readings` page uses the same pagination/filters with an additional `patientId` filter.
 - **Monthly Trend Chart:** Interactive Recharts line chart showing daily average glucose across the selected month-to-date range.
 - **Docker Compose:** `docker-compose.yml` + `Dockerfile`s to start PostgreSQL (`5432`), Redis (`6379`), backend (`8003`), BullMQ reminder worker, and frontend (`3003`).
 - **Frontend Unit Tests:** Vitest + React Testing Library test suite for `ReadingForm` validation and submission.
@@ -97,7 +97,7 @@ npm install
 
 **Demo Account Credentials (created by `npm run db:seed`):**
 - **Patient:** `demo@sweety.app` / `Password123!`
-- **Doctor:** `doctor@sweety.app` / `Password123!` (assigned to the demo patient; click **"Enter Doctor Demo"** on the Login screen to sign in and open `/doctor` in one click)
+- **Doctor:** `doctor@sweety.app` / `Password123!` (assigned to the demo patient; use the dedicated **Doctor Portal** link on the landing/login page to reach `/doctor/login`, then click **"Fill Doctor"** to sign in and open `/doctor`)
 - Seed script populates **up to 39 sample readings** across the current and previous months. (A **"Fill Demo"** button is also available on the Login screen.)
 
 ### 4. Run Servers
