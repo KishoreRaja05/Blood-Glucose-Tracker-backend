@@ -156,7 +156,12 @@ jest.mock('../src/config/db', () => ({
   pool: { end: jest.fn() },
 }));
 
+jest.mock('../src/services/cache.service', () => ({
+  invalidateUser: jest.fn(async () => {}),
+}));
+
 const app = require('../src/app');
+const cacheService = require('../src/services/cache.service');
 const { getTodayDateString } = require('../src/utils/validation');
 
 function makeToken(user) {
@@ -177,6 +182,7 @@ describe('Readings API (/api/readings)', () => {
   beforeEach(() => {
     mockState.readings.length = 0;
     mockState.nextId = 1;
+    cacheService.invalidateUser.mockClear();
   });
 
   it('requires authentication on /api/readings', async () => {
@@ -371,5 +377,34 @@ describe('Readings API (/api/readings)', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(badPage.status).toBe(400);
     expect(badPage.body.error).toBe('Invalid pagination parameters.');
+  });
+
+  it('invalidates cached reports after create, update, and delete but not on validation failure', async () => {
+    const created = await request(app)
+      .post('/api/readings')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ date: today, slot: 'After lunch', value: 145 });
+    expect(created.status).toBe(201);
+    expect(cacheService.invalidateUser).toHaveBeenCalledWith(1);
+
+    const updated = await request(app)
+      .put(`/api/readings/${created.body.reading.id}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ date: today, slot: 'After lunch', value: 152 });
+    expect(updated.status).toBe(200);
+    expect(cacheService.invalidateUser).toHaveBeenCalledTimes(2);
+
+    const deleted = await request(app)
+      .delete(`/api/readings/${created.body.reading.id}`)
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(deleted.status).toBe(200);
+    expect(cacheService.invalidateUser).toHaveBeenCalledTimes(3);
+
+    const invalid = await request(app)
+      .post('/api/readings')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ date: today, slot: 'After lunch', value: 700 });
+    expect(invalid.status).toBe(400);
+    expect(cacheService.invalidateUser).toHaveBeenCalledTimes(3);
   });
 });

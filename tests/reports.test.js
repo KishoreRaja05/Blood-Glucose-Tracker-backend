@@ -88,7 +88,12 @@ jest.mock('../src/config/db', () => ({
   pool: { end: jest.fn() },
 }));
 
+jest.mock('../src/services/cache.service', () => ({
+  getReport: jest.fn(async (_userId, _type, _date, loader) => loader()),
+}));
+
 const app = require('../src/app');
+const cacheService = require('../src/services/cache.service');
 
 function makeToken(user) {
   return jwt.sign(
@@ -105,6 +110,7 @@ describe('Reports API (/api/reports)', () => {
 
   beforeEach(() => {
     mockState.readings.length = 0;
+    cacheService.getReport.mockClear();
   });
 
   it('requires authentication on /api/reports', async () => {
@@ -372,5 +378,30 @@ describe('Reports API (/api/reports)', () => {
     expect(analyticsEndpoint.status).toBe(200);
     expect(analyticsEndpoint.body.bandDistribution.total).toBe(4);
     expect(analyticsEndpoint.body.readings).toHaveLength(4);
+  });
+
+  it('routes report and dashboard reads through user-scoped cache keys', async () => {
+    await request(app)
+      .get('/api/reports?date=2026-10-15')
+      .set('Authorization', `Bearer ${tokenA}`);
+    await request(app)
+      .get('/api/dashboard?date=2026-10-15')
+      .set('Authorization', `Bearer ${tokenA}`);
+    await request(app)
+      .get('/api/analytics?date=2026-10-15')
+      .set('Authorization', `Bearer ${tokenA}`);
+
+    expect(cacheService.getReport).toHaveBeenCalledWith(
+      1,
+      'reports',
+      '2026-10-15',
+      expect.any(Function)
+    );
+    expect(cacheService.getReport).toHaveBeenCalledWith(
+      1,
+      'analytics',
+      '2026-10-15',
+      expect.any(Function)
+    );
   });
 });

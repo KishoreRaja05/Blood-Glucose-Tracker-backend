@@ -1,6 +1,7 @@
 const app = require('./app');
 const env = require('./config/env');
 const { pool } = require('./config/db');
+const cache = require('./services/cache.service');
 
 const server = app.listen(env.port, () => {
   console.log(
@@ -12,6 +13,7 @@ function shutdown(signal) {
   console.log(`Received ${signal}. Shutting down gracefully...`);
   server.close(async () => {
     try {
+      await cache.shutdown();
       await pool.end();
       console.log('Database pool closed.');
       process.exit(0);

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const cache = require('./cache.service');
 const { createHttpError } = require('../utils/errors');
 const {
   MAX_READINGS_PER_DAY,
@@ -189,7 +190,9 @@ async function createReading(userId, payload, options = {}) {
        RETURNING ${READING_COLUMNS}`,
       [userId, date, slot, value]
     );
-    return formatReading(result.rows[0]);
+    const reading = formatReading(result.rows[0]);
+    await cache.invalidateUser(userId);
+    return reading;
   } catch (err) {
     if (err.code === '23505') {
       throw createHttpError(
@@ -230,7 +233,9 @@ async function updateReading(userId, rawId, payload, options = {}) {
        RETURNING ${READING_COLUMNS}`,
       [date, slot, value, id, userId]
     );
-    return formatReading(result.rows[0]);
+    const reading = formatReading(result.rows[0]);
+    await cache.invalidateUser(userId);
+    return reading;
   } catch (err) {
     if (err.code === '23505') {
       throw createHttpError(
@@ -256,6 +261,7 @@ async function deleteReading(userId, rawId) {
     throw createHttpError(404, 'Reading not found.');
   }
 
+  await cache.invalidateUser(userId);
   return { message: 'Reading deleted.', id: result.rows[0].id };
 }
 

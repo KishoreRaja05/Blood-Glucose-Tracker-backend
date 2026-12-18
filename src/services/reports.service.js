@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const readingsService = require('./readings.service');
+const cache = require('./cache.service');
 const { getReportRanges } = require('../utils/dates');
 const { VALID_SLOTS } = require('../utils/validation');
 
@@ -38,11 +39,7 @@ async function getRangeStats(userId, from, to) {
   };
 }
 
-/**
- * Builds the Daily report (stats + ordered readings) for a given date.
- */
-async function getDailyReport(userId, rawDate) {
-  const ranges = getReportRanges(rawDate);
+async function buildDailyReport(userId, ranges) {
   const [stats, readings] = await Promise.all([
     getRangeStats(userId, ranges.daily.from, ranges.daily.to),
     readingsService.listReadings(userId, { date: ranges.selectedDate }),
@@ -56,11 +53,7 @@ async function getDailyReport(userId, rawDate) {
   };
 }
 
-/**
- * Builds the Month-to-date summary report for a given date.
- */
-async function getMonthToDateReport(userId, rawDate) {
-  const ranges = getReportRanges(rawDate);
+async function buildMonthToDateReport(userId, ranges) {
   const stats = await getRangeStats(
     userId,
     ranges.monthToDate.from,
@@ -74,11 +67,7 @@ async function getMonthToDateReport(userId, rawDate) {
   };
 }
 
-/**
- * Builds the previous calendar Monthly summary report for a given date.
- */
-async function getMonthlyReport(userId, rawDate) {
-  const ranges = getReportRanges(rawDate);
+async function buildMonthlyReport(userId, ranges) {
   const stats = await getRangeStats(
     userId,
     ranges.monthly.from,
@@ -145,12 +134,7 @@ function buildAnalyticsBreakdown(readings) {
   return { slotAverages, bandDistribution };
 }
 
-/**
- * Builds analytics payload (MTD vs previous month stats, trend readings, slot & band breakdowns).
- */
-async function getAnalytics(userId, rawDate) {
-  const ranges = getReportRanges(rawDate);
-
+async function buildAnalytics(userId, ranges) {
   const [monthToDateStats, monthlyStats, mtdReadings] = await Promise.all([
     getRangeStats(userId, ranges.monthToDate.from, ranges.monthToDate.to),
     getRangeStats(userId, ranges.monthly.from, ranges.monthly.to),
@@ -178,14 +162,11 @@ async function getAnalytics(userId, rawDate) {
   };
 }
 
-/**
- * Builds combined Daily, Month-to-date, and Monthly reports.
- */
-async function getReports(userId, rawDate) {
+async function buildReports(userId, ranges) {
   const [daily, monthToDate, monthly] = await Promise.all([
-    getDailyReport(userId, rawDate),
-    getMonthToDateReport(userId, rawDate),
-    getMonthlyReport(userId, rawDate),
+    buildDailyReport(userId, ranges),
+    buildMonthToDateReport(userId, ranges),
+    buildMonthlyReport(userId, ranges),
   ]);
 
   return {
@@ -204,6 +185,37 @@ async function getReports(userId, rawDate) {
       stats: monthly.stats,
     },
   };
+}
+
+/**
+ * Validates/normalizes the date once, then reads or computes the report through
+ * the version-aware cache. All report-facing routes reuse these functions.
+ */
+function cachedReport(userId, rawDate, reportType, build) {
+  const ranges = getReportRanges(rawDate);
+  return cache.getReport(userId, reportType, ranges.selectedDate, () =>
+    build(userId, ranges)
+  );
+}
+
+async function getDailyReport(userId, rawDate) {
+  return cachedReport(userId, rawDate, 'daily', buildDailyReport);
+}
+
+async function getMonthToDateReport(userId, rawDate) {
+  return cachedReport(userId, rawDate, 'month-to-date', buildMonthToDateReport);
+}
+
+async function getMonthlyReport(userId, rawDate) {
+  return cachedReport(userId, rawDate, 'monthly', buildMonthlyReport);
+}
+
+async function getAnalytics(userId, rawDate) {
+  return cachedReport(userId, rawDate, 'analytics', buildAnalytics);
+}
+
+async function getReports(userId, rawDate) {
+  return cachedReport(userId, rawDate, 'reports', buildReports);
 }
 
 module.exports = {
