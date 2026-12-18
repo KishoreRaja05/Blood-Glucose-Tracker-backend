@@ -6,6 +6,9 @@ async function listReadings(req, res, next) {
       date: req.query.date,
       from: req.query.from,
       to: req.query.to,
+      slot: req.query.slot,
+      minValue: req.query.minValue,
+      maxValue: req.query.maxValue,
       page: req.query.page,
       limit: req.query.limit,
     });

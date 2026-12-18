@@ -2,7 +2,10 @@ const db = require('../config/db');
 const cache = require('./cache.service');
 const { createHttpError } = require('../utils/errors');
 const {
+  VALID_SLOTS,
   MAX_READINGS_PER_DAY,
+  MIN_GLUCOSE_VALUE,
+  MAX_GLUCOSE_VALUE,
   isValidDateString,
   validateReadingInput,
   parsePositiveIntId,
@@ -103,11 +106,55 @@ function buildReadingFilters(userId, filters = {}) {
     conditions.push(`reading_date <= $${params.length}`);
   }
 
+  if (filters.slot !== undefined && filters.slot !== '') {
+    if (!VALID_SLOTS.includes(filters.slot)) {
+      throw createHttpError(400, 'Please select a valid time slot.');
+    }
+    params.push(filters.slot);
+    conditions.push(`slot = $${params.length}`);
+  }
+
+  const minValue = parseFilterValue(filters.minValue, 'Minimum value');
+  const maxValue = parseFilterValue(filters.maxValue, 'Maximum value');
+  if (minValue !== null) {
+    params.push(minValue);
+    conditions.push(`value >= $${params.length}`);
+  }
+  if (maxValue !== null) {
+    params.push(maxValue);
+    conditions.push(`value <= $${params.length}`);
+  }
+  if (minValue !== null && maxValue !== null && minValue > maxValue) {
+    throw createHttpError(
+      400,
+      'Minimum value cannot be greater than maximum value.'
+    );
+  }
+
   return { whereSql: conditions.join(' AND '), params };
 }
 
 /**
- * Lists readings belonging to the authenticated user with optional date filters.
+ * Parses an optional numeric range bound used by the readings list filters.
+ */
+function parseFilterValue(raw, label) {
+  if (raw === undefined || raw === '') return null;
+  const value = Number(raw);
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_GLUCOSE_VALUE ||
+    value > MAX_GLUCOSE_VALUE
+  ) {
+    throw createHttpError(
+      400,
+      `${label} must be between ${MIN_GLUCOSE_VALUE} and ${MAX_GLUCOSE_VALUE} mg/dl.`
+    );
+  }
+  return value;
+}
+
+/**
+ * Lists readings belonging to the authenticated user with optional filters.
  */
 async function listReadings(userId, filters = {}) {
   const { whereSql, params } = buildReadingFilters(userId, filters);

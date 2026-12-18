@@ -39,6 +39,9 @@ jest.mock('../src/config/db', () => ({
       const eqMatch = normalized.match(/reading_date = \$(\d+)/);
       const gteMatch = normalized.match(/reading_date >= \$(\d+)/);
       const lteMatch = normalized.match(/reading_date <= \$(\d+)/);
+      const slotMatch = normalized.match(/slot = \$(\d+)/);
+      const valueGteMatch = normalized.match(/value >= \$(\d+)/);
+      const valueLteMatch = normalized.match(/value <= \$(\d+)/);
       if (eqMatch) {
         rows = rows.filter((r) => r.reading_date === params[Number(eqMatch[1]) - 1]);
       }
@@ -47,6 +50,15 @@ jest.mock('../src/config/db', () => ({
       }
       if (lteMatch) {
         rows = rows.filter((r) => r.reading_date <= params[Number(lteMatch[1]) - 1]);
+      }
+      if (slotMatch) {
+        rows = rows.filter((r) => r.slot === params[Number(slotMatch[1]) - 1]);
+      }
+      if (valueGteMatch) {
+        rows = rows.filter((r) => r.value >= params[Number(valueGteMatch[1]) - 1]);
+      }
+      if (valueLteMatch) {
+        rows = rows.filter((r) => r.value <= params[Number(valueLteMatch[1]) - 1]);
       }
       return { rowCount: 1, rows: [{ total: rows.length }] };
     }
@@ -60,6 +72,9 @@ jest.mock('../src/config/db', () => ({
       const eqMatch = normalized.match(/reading_date = \$(\d+)/);
       const gteMatch = normalized.match(/reading_date >= \$(\d+)/);
       const lteMatch = normalized.match(/reading_date <= \$(\d+)/);
+      const slotMatch = normalized.match(/slot = \$(\d+)/);
+      const valueGteMatch = normalized.match(/value >= \$(\d+)/);
+      const valueLteMatch = normalized.match(/value <= \$(\d+)/);
       const limitMatch = normalized.match(/LIMIT \$(\d+) OFFSET \$(\d+)/);
 
       if (eqMatch) {
@@ -73,6 +88,18 @@ jest.mock('../src/config/db', () => ({
       if (lteMatch) {
         const to = params[Number(lteMatch[1]) - 1];
         rows = rows.filter((r) => r.reading_date <= to);
+      }
+      if (slotMatch) {
+        const slot = params[Number(slotMatch[1]) - 1];
+        rows = rows.filter((r) => r.slot === slot);
+      }
+      if (valueGteMatch) {
+        const min = params[Number(valueGteMatch[1]) - 1];
+        rows = rows.filter((r) => r.value >= min);
+      }
+      if (valueLteMatch) {
+        const max = params[Number(valueLteMatch[1]) - 1];
+        rows = rows.filter((r) => r.value <= max);
       }
 
       rows = [...rows]
@@ -377,6 +404,57 @@ describe('Readings API (/api/readings)', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(badPage.status).toBe(400);
     expect(badPage.body.error).toBe('Invalid pagination parameters.');
+  });
+
+  it('filters paginated readings by date range, slot, and value range', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayDate = getTodayDateString(yesterday);
+
+    const seeds = [
+      { date: today, slot: 'Morning (fasting)', value: 80 },
+      { date: today, slot: 'After lunch', value: 150 },
+      { date: today, slot: 'After dinner', value: 210 },
+      { date: yesterdayDate, slot: 'After lunch', value: 130 },
+    ];
+    for (const item of seeds) {
+      const created = await request(app)
+        .post('/api/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send(item);
+      expect(created.status).toBe(201);
+    }
+
+    const res = await request(app)
+      .get(
+        `/api/readings?page=1&limit=10&from=${today}&to=${today}&slot=After%20lunch&minValue=100&maxValue=200`
+      )
+      .set('Authorization', `Bearer ${tokenA}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.readings).toEqual([
+      expect.objectContaining({ date: today, slot: 'After lunch', value: 150 }),
+    ]);
+    expect(res.body.pagination).toEqual({
+      page: 1,
+      limit: 10,
+      total: 1,
+      totalPages: 1,
+    });
+
+    const badSlot = await request(app)
+      .get('/api/readings?slot=Night')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(badSlot.status).toBe(400);
+    expect(badSlot.body.error).toBe('Please select a valid time slot.');
+
+    const invertedRange = await request(app)
+      .get('/api/readings?minValue=200&maxValue=100')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(invertedRange.status).toBe(400);
+    expect(invertedRange.body.error).toBe(
+      'Minimum value cannot be greater than maximum value.'
+    );
   });
 
   it('invalidates cached reports after create, update, and delete but not on validation failure', async () => {
